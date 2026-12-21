@@ -1,0 +1,127 @@
+blueprint:
+  name: Notify when an automation or script fails
+  description: >
+    Sends one notification when any automation or script runs into an error.
+    One automation covers all of them.
+
+
+    **Needed first:** put `fire_event: true` under `system_log:` in your
+    `configuration.yaml` and restart Home Assistant. Without it this blueprint
+    never triggers.
+
+
+    One failure often writes several log lines at once; you get one notification
+    for that burst. Only errors are reported: problems Home Assistant logs as a
+    warning (such as most condition errors) are not.
+  domain: automation
+  author: ronlimon
+  source_url: https://github.com/ronlimon/home-assistant-blueprints/blob/main/automation/automation_error_notifier.yaml
+  homeassistant:
+    min_version: 2024.10.0
+  input:
+    notify_action:
+      name: What to do on an error
+      description: >
+        Any action. You can use `{{ error_summary }}` (name and error text),
+        `{{ error_source }}` (name only) and `{{ error_text }}`. For Telegram with
+        `parse_mode: html`, use `{{ error_summary | e }}` so special characters
+        cannot break the message.
+      default:
+        - action: persistent_notification.create
+          data:
+            title: Automation or script error
+            message: "{{ error_summary }}"
+      selector:
+        action:
+    ignore_texts:
+      name: Ignore errors containing
+      description: >
+        Optional. Errors that contain one of these texts are skipped (not case sensitive).
+        Put a * between words that must all be there, for example `kitchen * timeout`.
+      default: []
+      selector:
+        text:
+          multiple: true
+    max_length:
+      name: Maximum length of the error text
+      description: Longer errors keep their end, because that is where the actual cause is.
+      default: 300
+      selector:
+        number:
+          min: 50
+          max: 2000
+          step: 50
+          unit_of_measurement: characters
+          mode: box
+    quiet_seconds:
+      name: Quiet period after a notification
+      description: >
+        Other errors in this period are dropped, so one failure gives one notification.
+        Make it longer if your notification can take a while to fail.
+      default: 5
+      selector:
+        number:
+          min: 1
+          max: 300
+          unit_of_measurement: seconds
+          mode: box
+
+mode: single
+max_exceeded: silent
+
+triggers:
+  - trigger: event
+    event_type: system_log_event
+    event_data:
+      level: ERROR
+
+variables:
+  ignore_list: !input ignore_texts
+  text_limit: !input max_length
+
+conditions:
+  - alias: The error comes from an automation or script
+    condition: template
+    value_template: >
+      {% set name = trigger.event.data.name | default('') %}
+      {{ name.startswith('homeassistant.components.automation.')
+         or name.startswith('homeassistant.components.script')
+         or name.startswith('homeassistant.helpers.script') }}
+  - alias: Never report this automation itself
+    condition: template
+    value_template: >
+      {{ trigger.event.data.name | default('')
+         != 'homeassistant.components.automation.' ~ this.entity_id.split('.')[1] }}
+  - alias: The error is not on the ignore list
+    condition: template
+    value_template: >
+      {% set raw = trigger.event.data.message | default('', true) %}
+      {% set text = (raw if raw is string else raw | join(' ')) | lower %}
+      {% set ns = namespace(skip=false) %}
+      {% for item in ignore_list %}
+        {% set words = item.lower().split('*') | map('trim') | select | list %}
+        {% if words | count > 0 and words | reject('in', text) | list | count == 0 %}
+          {% set ns.skip = true %}
+        {% endif %}
+      {% endfor %}
+      {{ not ns.skip }}
+
+actions:
+  - alias: Build the texts
+    variables:
+      error_source: "{{ trigger.event.data.name.split('.')[-1] }}"
+      error_text: >
+        {% set raw = trigger.event.data.message | default('', true) %}
+        {% set text = (raw if raw is string else raw | join(' ')) or 'no message' %}
+        {% set limit = text_limit | int(300) %}
+        {{ '...' ~ text[-limit:] if text | length > limit else text }}
+      error_summary: "{{ error_source }}: {{ error_text }}"
+  - alias: Send the notification while staying busy
+    # Side by side on purpose. A failing notification ends a normal sequence at once
+    # (even with continue_on_error when the action does not exist), and its own error
+    # could then start this automation again. Here the run stays open either way, so
+    # the rest of the burst and errors from the notification itself are dropped.
+    parallel:
+      - sequence: !input notify_action
+      - delay:
+          seconds: !input quiet_seconds
