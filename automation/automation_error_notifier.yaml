@@ -42,6 +42,18 @@ blueprint:
       selector:
         text:
           multiple: true
+    ignore_labels:
+      name: Ignore automations and scripts with these labels
+      description: >
+        Optional. Errors while running an automation or script with one of these labels
+        are skipped. When an automation runs a script that fails, both can report the
+        error: give both the label to hear nothing at all. If you changed both the
+        name and the entity ID of a script in its settings, its label is not found;
+        use the texts above for that one.
+      default: []
+      selector:
+        label:
+          multiple: true
     max_length:
       name: Maximum length of the error text
       description: Longer errors keep their end, because that is where the actual cause is.
@@ -77,6 +89,7 @@ triggers:
 
 variables:
   ignore_list: !input ignore_texts
+  ignore_labels: !input ignore_labels
   text_limit: !input max_length
 
 conditions:
@@ -104,6 +117,42 @@ conditions:
           {% set ns.skip = true %}
         {% endif %}
       {% endfor %}
+      {{ not ns.skip }}
+  - alias: The automation or script has no ignored label
+    # The log names an automation by its entity ID, but a script by the ID it was
+    # created with, and another script can have that entity ID by now. So find a
+    # script by its name, because the error text starts with it. The longest name
+    # wins, and when several share it all of them need the label: when in doubt,
+    # notify.
+    condition: template
+    value_template: >
+      {% set parts = (trigger.event.data.name | default('')).split('.') %}
+      {% set ns = namespace(ids=[], length=0, skip=false) %}
+      {% if ignore_labels and parts[1] == 'components' and parts | count > 3 %}
+        {% set raw = trigger.event.data.message | default('', true) %}
+        {% set text = raw if raw is string else raw | join(' ') %}
+        {% set entity = parts[2] ~ '.' ~ parts[3] %}
+        {% set direct = states[entity] %}
+        {% if direct is not none and parts[2] == 'automation' %}
+          {% set ns.ids = [entity] %}
+        {% else %}
+          {% for item in states[parts[2]] if text.startswith(item.name ~ ': ') %}
+            {% if item.name | length > ns.length %}
+              {% set ns.ids = [item.entity_id] %}
+              {% set ns.length = item.name | length %}
+            {% elif item.name | length == ns.length %}
+              {% set ns.ids = ns.ids + [item.entity_id] %}
+            {% endif %}
+          {% endfor %}
+          {% if not ns.ids and direct is not none %}
+            {% set ns.ids = [entity] %}
+          {% endif %}
+        {% endif %}
+        {% set ns.skip = ns.ids | count > 0 %}
+        {% for id in ns.ids if labels(id) | select('in', ignore_labels) | list | count == 0 %}
+          {% set ns.skip = false %}
+        {% endfor %}
+      {% endif %}
       {{ not ns.skip }}
 
 actions:
