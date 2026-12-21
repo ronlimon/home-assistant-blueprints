@@ -1,5 +1,23 @@
 # Home Assistant blueprints
 
+## Hi!
+
+I've been happily "stealing" (ok, borrowing) ideas from the Home Assistant community for years. It's almost Christmas, so I figured it's time to give something back 😉
+
+A bit about my setup:
+
+- Running Home Assistant since 2022
+- Home Assistant Yellow, with around 220 automations and 40 scenes
+- Philips Hue for almost all lights, Zigbee2MQTT for most other Zigbee stuff, and some ESPHome
+- Solar panels, dynamic energy prices and an EV that charges when power is cheap
+- Heat pump, floor heating and ventilation
+- Outdoor screens that follow the season, and watering for the garden and a small greenhouse
+- Notifications go through Telegram, some of them written by AI
+
+My main rule: if the people I live with need a manual, I did it wrong. And working 99% of the time is still 1% too unreliable.
+
+## How I build
+
 I build a lot for my own house with Claude Code. When something has run well for about a month and survived real life at home, it might end up here as a blueprint.
 
 I try to make them as generic as I can, but they always come from my own situation. So feedback from other setups is always welcome, on the forum topic of the blueprint or as an [issue](https://github.com/ronlimon/home-assistant-blueprints/issues) here.
